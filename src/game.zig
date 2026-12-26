@@ -1,6 +1,7 @@
 const std = @import("std");
 
 const api = @import("game_api.zig");
+const Tile = @import("world.zig").Tile;
 const World = @import("world.zig").World;
 
 const pixels_per_meter: f32 = 25.0;
@@ -8,9 +9,24 @@ const player_size: f32 = 1.2;
 const player_half_size: f32 = player_size / 2.0;
 const tile_size: f32 = 2.0;
 
+pub const Color = struct {
+    r: f32,
+    g: f32,
+    b: f32,
+};
+
+pub fn getTileColor(self: Tile) Color {
+    return switch (self) {
+        .floor => Color{ .r = 0.8, .g = 0.8, .b = 0.8 },
+        .wall => Color{ .r = 0.2, .g = 0.2, .b = 0.2 },
+        .stair_up => Color{ .r = 0.5, .g = 0.5, .b = 1.0 },
+        .stair_down => Color{ .r = 1.0, .g = 0.5, .b = 0.5 },
+    };
+}
 const WorldPosition = struct {
     tile_x: i32 = 0,
     tile_y: i32 = 0,
+    layer_z: i32 = 0,
     offset_x: f32 = 0.0,
     offset_y: f32 = 0.0,
 
@@ -21,8 +37,12 @@ const WorldPosition = struct {
     }
 
     fn recanonicalize(self: *WorldPosition) void {
-        const delta_x: i32 = roundToInt(self.offset_x / tile_size);
-        const delta_y: i32 = roundToInt(self.offset_y / tile_size);
+        const delta_x: i32 = @intFromFloat(
+            @floor(@as(f64, self.offset_x) / tile_size + 0.5),
+        );
+        const delta_y: i32 = @intFromFloat(
+            @floor(@as(f64, self.offset_y) / tile_size + 0.5),
+        );
 
         self.tile_x += delta_x;
         self.tile_y += delta_y;
@@ -101,7 +121,7 @@ pub export fn updateAndRender(memory: *api.Memory, input: *const api.Input, buff
 
 fn movePlayer(state: *GameState, input: *const api.Input) void {
     const controller: api.ControllerInput = input.controllers[0];
-    const speed: f32 = 4.0;
+    const speed: f32 = 16.0;
 
     const position = state.player_position;
     var new_position = position;
@@ -123,6 +143,18 @@ fn movePlayer(state: *GameState, input: *const api.Input) void {
     new_position.move(dx, dy);
 
     const world = &state.world;
+
+    const changed_tile =
+        position.tile_x != new_position.tile_x or
+        position.tile_y != new_position.tile_y;
+    if (changed_tile) {
+        const new_tile = world.getTile(new_position.tile_x, new_position.tile_y, new_position.layer_z);
+        if (new_tile == Tile.stair_up) {
+            new_position.layer_z += 1;
+        } else if (new_tile == Tile.stair_down) {
+            new_position.layer_z -= 1;
+        }
+    }
     if (canPlayerStandAt(world, new_position)) {
         state.player_position = new_position;
     }
@@ -134,11 +166,11 @@ fn canPlayerStandAt(world: *const World, position: WorldPosition) bool {
     const left_up_corner_tile = getCornerTile(world, position, -player_half_size, player_half_size);
     const right_up_corner_tile = getCornerTile(world, position, player_half_size, player_half_size);
 
-    return left_down_corner_tile == 0 and right_down_corner_tile == 0 and
-        left_up_corner_tile == 0 and right_up_corner_tile == 0;
+    return left_down_corner_tile.isWalkable() and right_down_corner_tile.isWalkable() and
+        left_up_corner_tile.isWalkable() and right_up_corner_tile.isWalkable();
 }
 
-fn getCornerTile(world: *const World, position: WorldPosition, dx: f32, dy: f32) u8 {
+fn getCornerTile(world: *const World, position: WorldPosition, dx: f32, dy: f32) Tile {
     var corner = offsetPosition(position, dx, dy);
     const half_tile = tile_size / 2.0;
 
@@ -148,7 +180,7 @@ fn getCornerTile(world: *const World, position: WorldPosition, dx: f32, dy: f32)
     if (dy > 0 and corner.offset_y == -half_tile) corner.tile_y -= 1;
     if (dy < 0 and corner.offset_y == half_tile) corner.tile_y += 1;
 
-    return world.getTile(corner.tile_x, corner.tile_y);
+    return world.getTile(corner.tile_x, corner.tile_y, position.layer_z);
 }
 
 fn drawPlayer(
@@ -177,13 +209,13 @@ fn drawTileMap(buffer: *api.OffScreenBuffer, state: *const GameState, camera_pos
     while (tile_y <= max_position.tile_y) : (tile_y += 1) {
         var tile_x = min_position.tile_x;
         while (tile_x <= max_position.tile_x) : (tile_x += 1) {
-            const tile = world.getTile(tile_x, tile_y);
+            const tile = world.getTile(tile_x, tile_y, camera_position.layer_z);
             const delta = getPositionDifference(.{
                 .tile_x = tile_x,
                 .tile_y = tile_y,
             }, camera_position);
 
-            const shade: f32 = if (tile == 1) 0.0 else 1.0;
+            const color = getTileColor(tile);
 
             drawRectangleInMeters(
                 buffer,
@@ -191,9 +223,9 @@ fn drawTileMap(buffer: *api.OffScreenBuffer, state: *const GameState, camera_pos
                 delta.y - tile_size / 2,
                 delta.x + tile_size / 2,
                 delta.y + tile_size / 2,
-                shade,
-                shade,
-                shade,
+                color.r,
+                color.g,
+                color.b,
             );
         }
     }
