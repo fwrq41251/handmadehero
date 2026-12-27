@@ -1,6 +1,7 @@
 const std = @import("std");
 
 const api = @import("game_api.zig");
+const font = @import("font.zig");
 const Tile = @import("world.zig").Tile;
 const World = @import("world.zig").World;
 
@@ -90,6 +91,7 @@ pub const GameState = struct {
         .offset_x = 0.0,
         .offset_y = 0.0,
     },
+    player_speed: f32 = 16.0,
     world: World,
 };
 
@@ -117,11 +119,11 @@ pub export fn updateAndRender(memory: *api.Memory, input: *const api.Input, buff
     const camera_position = state.player_position;
     drawTileMap(buffer, state, camera_position);
     drawPlayer(buffer, state, camera_position);
+    drawDebugHud(buffer, state);
 }
 
 fn movePlayer(state: *GameState, input: *const api.Input) void {
     const controller: api.ControllerInput = input.controllers[0];
-    const speed: f32 = 16.0;
 
     const position = state.player_position;
     var new_position = position;
@@ -129,16 +131,16 @@ fn movePlayer(state: *GameState, input: *const api.Input) void {
     var dx: f32 = 0.0;
     var dy: f32 = 0.0;
     if (controller.move_left.isDown()) {
-        dx -= speed * input.delta_time;
+        dx -= state.player_speed * input.delta_time;
     }
     if (controller.move_right.isDown()) {
-        dx += speed * input.delta_time;
+        dx += state.player_speed * input.delta_time;
     }
     if (controller.move_up.isDown()) {
-        dy += speed * input.delta_time;
+        dy += state.player_speed * input.delta_time;
     }
     if (controller.move_down.isDown()) {
-        dy -= speed * input.delta_time;
+        dy -= state.player_speed * input.delta_time;
     }
     new_position.move(dx, dy);
 
@@ -270,6 +272,10 @@ fn drawRectangleInMeters(
     drawRectangleInPixels(buffer, pixel_min_x, pixel_min_y, pixel_max_x, pixel_max_y, r, g, b);
 }
 
+fn drawRectangle(buffer: *api.OffScreenBuffer, x: f32, y: f32, width: f32, height: f32, color: Color) void {
+    drawRectangleInPixels(buffer, x, y, x + width, y + height, color.r, color.g, color.b);
+}
+
 fn drawRectangleInPixels(
     buffer: *api.OffScreenBuffer,
     min_x: f32,
@@ -301,6 +307,63 @@ fn drawRectangleInPixels(
             buffer.setPixel(@intCast(x), @intCast(y), red_int, green_int, blue_int, 255);
         }
     }
+}
+
+fn drawText(buffer: *api.OffScreenBuffer, text: []const u8, x: f32, y: f32, scale: f32, color: Color) void {
+    var current_x = x;
+    const advance_width = 6.0 * scale;
+    for (text) |c| {
+        const glyph = font.getGlyph(c);
+        drawGlyph(buffer, glyph, current_x, y, scale, color);
+        current_x += advance_width;
+    }
+}
+
+fn drawGlyph(buffer: *api.OffScreenBuffer, glyph: font.Glyph, x: f32, y: f32, scale: f32, color: Color) void {
+    for (glyph, 0..) |bits, row| {
+        for (0..5) |col| {
+            const bit_index: u3 = @intCast(4 - col);
+            const mask: u8 = @as(u8, 1) << bit_index;
+            if (bits & mask != 0) {
+                const col_f32: f32 = @floatFromInt(col);
+                const row_f32: f32 = @floatFromInt(row);
+                const pixel_x = x + col_f32 * scale;
+                const pixel_y = y + row_f32 * scale;
+                drawRectangleInPixels(buffer, pixel_x, pixel_y, pixel_x + scale, pixel_y + scale, color.r, color.g, color.b);
+            }
+        }
+    }
+}
+
+fn drawDebugHud(buffer: *api.OffScreenBuffer, state: *const GameState) void {
+    const background = Color{
+        .r = 0.055,
+        .g = 0.066,
+        .b = 0.09,
+    };
+
+    // const white = Color{
+    //     .r = 0.93,
+    //     .g = 0.95,
+    //     .b = 1.0,
+    // };
+
+    const yellow = Color{
+        .r = 1.0,
+        .g = 0.8,
+        .b = 0.27,
+    };
+
+    drawRectangle(buffer, 10, 10, 270, 50, background);
+    drawRectangle(buffer, 10, 10, 3, 50, yellow);
+
+    var text_buffer: [32]u8 = undefined;
+    const speed_text = std.fmt.bufPrint(
+        &text_buffer,
+        "SPEED {d:.1} M/S",
+        .{state.player_speed},
+    ) catch unreachable;
+    drawText(buffer, speed_text, 20.0, 23.0, 3.0, yellow);
 }
 
 fn roundToInt(value: f32) i32 {
